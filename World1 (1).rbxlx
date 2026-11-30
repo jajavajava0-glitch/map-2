@@ -1,0 +1,666 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Meta name="ExplicitAutoJoints">true</Meta><Item class="Workspace" referent="RBX18"><Properties><string name="Name">Workspace</string></Properties></Item><Item class="ReplicatedStorage" referent="RBX13"><Properties><string name="Name">ReplicatedStorage</string></Properties><Item class="Folder" referent="RBX12"><Properties><string name="Name">Shared</string></Properties><Item class="ModuleScript" referent="RBX11"><Properties><string name="Name">StageConfig</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ReplicatedStorage > Shared > StageConfig
+-- Todos los datos de las etapas. Para cambiar el mapa solo editas este archivo.
+
+local StageConfig = {}
+
+StageConfig.StageSpacing = 160 -- separación entre etapas (eje Z)
+
+-- Atajos para escribir segmentos de forma legible
+local S = {
+	Flat   = function(count) return { type = "Flat", count = count } end,
+	Gaps   = function(count, gap) return { type = "Gaps", count = count, gap = gap } end,
+	Bridge = function(count, delay) return { type = "Bridge", count = count, delay = delay } end,
+	Moving = function(count, gap, time) return { type = "Moving", count = count, gap = gap, time = time } end,
+	Maze   = function(walls, spacing) return { type = "Maze", walls = walls, spacing = spacing } end,
+	Boss   = function(speed, size) return { type = "Boss", speed = speed, size = size } end,
+}
+
+-- requiredSpeed = velocidad mínima para entrar | reward = Wins al pulsar el botón WIN
+StageConfig.World1 = {
+	{ name = "Huecos",              requiredSpeed = 0,    reward = 25,   segments = { S.Gaps(5, 6) } },
+	{ name = "Huecos largos",       requiredSpeed = 50,   reward = 40,   segments = { S.Gaps(6, 7) } },
+	{ name = "Puente frágil",       requiredSpeed = 100,  reward = 60,   segments = { S.Flat(2), S.Bridge(8, 2) } },
+	{ name = "Plataformas móviles", requiredSpeed = 150,  reward = 90,   segments = { S.Moving(4, 6, 3) } },
+	{ name = "Salto de precisión",  requiredSpeed = 220,  reward = 130,  segments = { S.Gaps(8, 8) } },
+	{ name = "Puente rápido",       requiredSpeed = 300,  reward = 180,  segments = { S.Bridge(10, 1.2) } },
+	{ name = "Mezcla I",            requiredSpeed = 400,  reward = 250,  segments = { S.Gaps(4, 8), S.Bridge(6, 1.5), S.Moving(3, 6, 2.5) } },
+	{ name = "Plataformas veloces", requiredSpeed = 520,  reward = 350,  segments = { S.Moving(6, 8, 2) } },
+	{ name = "Cruce largo",         requiredSpeed = 700,  reward = 480,  segments = { S.Gaps(12, 10) } },
+	{ name = "Prueba de velocidad", requiredSpeed = 900,  reward = 650,  segments = { S.Flat(3), S.Gaps(8, 12) } },
+	{ name = "Puente y móviles",    requiredSpeed = 1200, reward = 900,  segments = { S.Bridge(8, 1), S.Moving(5, 8, 2) } },
+	{ name = "Laberinto oscuro",    requiredSpeed = 1500, reward = 1200, segments = { S.Boss(22, 8), S.Flat(2), S.Maze(6, 24) } },
+	{ name = "Mezcla II",           requiredSpeed = 2000, reward = 1600, segments = { S.Gaps(6, 10), S.Moving(4, 8, 2), S.Bridge(6, 1) } },
+	{ name = "Salto final",         requiredSpeed = 2600, reward = 2200, segments = { S.Gaps(10, 14), S.Moving(5, 10, 1.8) } },
+	{ name = "Gran carrera",        requiredSpeed = 3400, reward = 3500, segments = {
+		S.Boss(26, 10), S.Gaps(6, 10), S.Bridge(8, 1), S.Moving(5, 8, 2), S.Maze(4, 24), S.Gaps(8, 14),
+	} },
+}
+
+return StageConfig
+]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX10"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX9"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[-- Script | ServerScriptService > Main
+-- Punto de entrada: solo conecta los módulos.
+
+local ServerScriptService = game:GetService("ServerScriptService")
+
+-- Busca el módulo por nombre en cualquier carpeta de ServerScriptService
+local function loadModule(name)
+	local module = ServerScriptService:FindFirstChild(name, true)
+	assert(module, "Falta el ModuleScript: " .. name)
+	return require(module)
+end
+
+
+local Players = game:GetService("Players")
+
+local PlayerStats = loadModule("PlayerStats")
+local SpeedService = loadModule("SpeedService")
+local StageManager = loadModule("StageManager")
+
+StageManager.init()
+
+local function onPlayer(player)
+	PlayerStats.setup(player)
+	SpeedService.track(player)
+	StageManager.onPlayer(player)
+end
+
+Players.PlayerAdded:Connect(onPlayer)
+for _, player in Players:GetPlayers() do
+	task.spawn(onPlayer, player)
+end
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX8"><Properties><string name="Name">Modules</string></Properties><Item class="ModuleScript" referent="RBX0"><Properties><string name="Name">PlayerStats</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > PlayerStats
+-- leaderstats (Speed y Wins).
+
+local PlayerStats = {}
+
+function PlayerStats.setup(player)
+	local stats = Instance.new("Folder")
+	stats.Name = "leaderstats"
+	for _, name in { "Speed", "Wins" } do
+		local value = Instance.new("NumberValue")
+		value.Name = name
+		value.Parent = stats
+	end
+	stats.Parent = player
+end
+
+function PlayerStats.get(player, name)
+	local stats = player:FindFirstChild("leaderstats")
+	local value = stats and stats:FindFirstChild(name)
+	return value and value.Value or 0
+end
+
+function PlayerStats.add(player, name, amount)
+	local stats = player:FindFirstChild("leaderstats")
+	local value = stats and stats:FindFirstChild(name)
+	if value then
+		value.Value += amount
+	end
+end
+
+return PlayerStats
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">SpeedService</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > SpeedService
+-- Cada paso = +1 de velocidad (medido en el servidor). La velocidad sube el WalkSpeed.
+
+local ServerScriptService = game:GetService("ServerScriptService")
+
+-- Busca el módulo por nombre en cualquier carpeta de ServerScriptService
+local function loadModule(name)
+	local module = ServerScriptService:FindFirstChild(name, true)
+	assert(module, "Falta el ModuleScript: " .. name)
+	return require(module)
+end
+
+
+local PlayerStats = loadModule("PlayerStats")
+
+local SpeedService = {}
+
+local STUDS_PER_STEP = 3
+local BASE_WALKSPEED = 16
+local WALKSPEED_PER_SPEED = 0.02
+local MAX_WALKSPEED = 120
+local TICK = 0.25
+
+local function trackCharacter(player, char)
+	local humanoid = char:WaitForChild("Humanoid")
+	local root = char:WaitForChild("HumanoidRootPart")
+	local last = root.Position
+	local walked = 0
+
+	while char.Parent and humanoid.Health > 0 do
+		task.wait(TICK)
+		local pos = root.Position
+		local flat = Vector3.new(pos.X - last.X, 0, pos.Z - last.Z).Magnitude
+		last = pos
+
+		-- solo cuenta si está en el suelo y no fue un teletransporte
+		if humanoid.FloorMaterial ~= Enum.Material.Air and flat < 40 then
+			walked += flat
+		end
+
+		local steps = math.floor(walked / STUDS_PER_STEP)
+		if steps > 0 then
+			walked -= steps * STUDS_PER_STEP
+			PlayerStats.add(player, "Speed", steps)
+		end
+
+		local speed = PlayerStats.get(player, "Speed")
+		humanoid.WalkSpeed = math.min(BASE_WALKSPEED + speed * WALKSPEED_PER_SPEED, MAX_WALKSPEED)
+	end
+end
+
+function SpeedService.track(player)
+	player.CharacterAdded:Connect(function(char)
+		trackCharacter(player, char)
+	end)
+	if player.Character then
+		task.spawn(trackCharacter, player, player.Character)
+	end
+end
+
+return SpeedService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX2"><Properties><string name="Name">KeyBuilder</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > KeyBuilder
+-- Crea plataformas con forma de tecla (con una letra encima).
+
+local KeyBuilder = {}
+
+local LETTERS = "QWERTYUIOPASDFGHJKLZXCVBNM"
+
+function KeyBuilder.create(parent, position, size, label)
+	local key = Instance.new("Part")
+	key.Name = "Key"
+	key.Anchored = true
+	key.Size = size
+	key.Position = position
+	key.Color = Color3.fromRGB(235, 235, 240)
+	key.Material = Enum.Material.SmoothPlastic
+	key.TopSurface = Enum.SurfaceType.Smooth
+
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Top
+	gui.Parent = key
+
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.TextScaled = true
+	text.Font = Enum.Font.GothamBold
+	text.TextColor3 = Color3.fromRGB(60, 60, 70)
+	local i = math.random(1, #LETTERS)
+	text.Text = label or LETTERS:sub(i, i)
+	text.Parent = gui
+
+	key.Parent = parent
+	return key
+end
+
+function KeyBuilder.setVisible(key, visible)
+	key.Transparency = visible and 0 or 1
+	key.CanCollide = visible
+	local gui = key:FindFirstChildOfClass("SurfaceGui")
+	if gui then
+		gui.Enabled = visible
+	end
+end
+
+return KeyBuilder
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX3"><Properties><string name="Name">BossService</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > BossService
+-- Jefe fantasma: persigue al jugador más cercano y lo elimina al tocarlo.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local BossService = {}
+
+function BossService.create(parent, position, cfg)
+	local size = cfg.size or 8
+	local speed = cfg.speed or 20
+	local range = cfg.range or 120
+
+	local boss = Instance.new("Part")
+	boss.Name = "Boss"
+	boss.Shape = Enum.PartType.Ball
+	boss.Size = Vector3.new(size, size, size)
+	boss.Anchored = true
+	boss.CanCollide = false
+	boss.Material = Enum.Material.Neon
+	boss.Color = Color3.fromRGB(200, 40, 40)
+	boss.Position = position + Vector3.new(0, size / 2 + 2, 0)
+	boss.Parent = parent
+
+	local home = boss.Position
+
+	local connection
+	connection = RunService.Heartbeat:Connect(function(dt)
+		if not boss.Parent then
+			connection:Disconnect()
+			return
+		end
+
+		local target, targetHumanoid
+		local best = range
+		for _, player in Players:GetPlayers() do
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+			if root and humanoid and humanoid.Health > 0 then
+				local d = (root.Position - boss.Position).Magnitude
+				if d < best then
+					best, target, targetHumanoid = d, root, humanoid
+				end
+			end
+		end
+
+		local goal = target and Vector3.new(target.Position.X, home.Y, target.Position.Z) or home
+		local delta = goal - boss.Position
+		if delta.Magnitude > 0.5 then
+			boss.Position += delta.Unit * math.min(speed * dt, delta.Magnitude)
+		end
+
+		if target and best < size / 2 + 3 then
+			targetHumanoid.Health = 0
+			boss.Position = home
+		end
+	end)
+
+	return boss
+end
+
+return BossService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX4"><Properties><string name="Name">ObstacleService</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > ObstacleService
+-- Un "builder" por tipo de obstáculo. Para añadir uno nuevo: crea builders.MiTipo.
+
+local ServerScriptService = game:GetService("ServerScriptService")
+
+-- Busca el módulo por nombre en cualquier carpeta de ServerScriptService
+local function loadModule(name)
+	local module = ServerScriptService:FindFirstChild(name, true)
+	assert(module, "Falta el ModuleScript: " .. name)
+	return require(module)
+end
+
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+
+local KeyBuilder = loadModule("KeyBuilder")
+local BossService = loadModule("BossService")
+
+local ObstacleService = {}
+
+local KEY = 10      -- largo de cada tecla
+local WIDTH = 20    -- ancho del corredor
+local WALL_H = 14
+local OPENING = 8
+
+local function placeKey(ctx, centerX, size, offsetZ)
+	return KeyBuilder.create(ctx.folder, ctx.origin + Vector3.new(centerX, 0, offsetZ or 0), size)
+end
+
+local function placeWall(ctx, offset, size)
+	local wall = Instance.new("Part")
+	wall.Anchored = true
+	wall.Size = size
+	wall.Position = ctx.origin + offset
+	wall.Color = Color3.fromRGB(30, 30, 40)
+	wall.Material = Enum.Material.SmoothPlastic
+	wall.Parent = ctx.folder
+end
+
+local builders = {}
+
+-- Teclas seguidas, sin peligro
+function builders.Flat(ctx, seg)
+	for _ = 1, seg.count do
+		placeKey(ctx, ctx.x + KEY / 2, Vector3.new(KEY, 2, WIDTH))
+		ctx.x += KEY
+	end
+end
+
+-- Teclas separadas por huecos
+function builders.Gaps(ctx, seg)
+	for _ = 1, seg.count do
+		ctx.x += seg.gap
+		placeKey(ctx, ctx.x + KEY / 2, Vector3.new(KEY, 2, WIDTH))
+		ctx.x += KEY
+	end
+end
+
+-- Teclas que desaparecen poco después de pisarlas y vuelven
+function builders.Bridge(ctx, seg)
+	for _ = 1, seg.count do
+		local key = placeKey(ctx, ctx.x + KEY / 2, Vector3.new(KEY, 2, WIDTH))
+		ctx.x += KEY
+
+		local busy = false
+		key.Touched:Connect(function(hit)
+			if busy or not Players:GetPlayerFromCharacter(hit.Parent) then
+				return
+			end
+			busy = true
+			task.delay(seg.delay, function()
+				KeyBuilder.setVisible(key, false)
+				task.wait(seg.respawn or 3)
+				KeyBuilder.setVisible(key, true)
+				busy = false
+			end)
+		end)
+	end
+end
+
+-- Plataformas que van de lado a lado
+function builders.Moving(ctx, seg)
+	local amplitude = WIDTH / 4
+	for _ = 1, seg.count do
+		ctx.x += seg.gap
+		local key = placeKey(ctx, ctx.x + KEY / 2, Vector3.new(KEY, 2, WIDTH / 2), -amplitude)
+		ctx.x += KEY
+
+		local info = TweenInfo.new(seg.time, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+		TweenService:Create(key, info, { Position = key.Position + Vector3.new(0, 0, amplitude * 2) }):Play()
+	end
+end
+
+-- Laberinto: paredes con una abertura en posición aleatoria
+function builders.Maze(ctx, seg)
+	local half = WIDTH / 2
+	local startX = ctx.x
+	local keys = math.ceil(seg.walls * seg.spacing / KEY)
+
+	for i = 1, keys do
+		placeKey(ctx, startX + (i - 0.5) * KEY, Vector3.new(KEY, 2, WIDTH))
+	end
+
+	for _, side in { -1, 1 } do
+		placeWall(ctx, Vector3.new(startX + keys * KEY / 2, WALL_H / 2 + 1, side * (half + 1)), Vector3.new(keys * KEY, WALL_H, 2))
+	end
+
+	local openings = { -6, 0, 6 }
+	for i = 1, seg.walls do
+		local wx = startX + (i - 0.5) * seg.spacing
+		local gapZ = openings[math.random(1, #openings)]
+		local leftLen = (gapZ - OPENING / 2) + half
+		local rightLen = half - (gapZ + OPENING / 2)
+		if leftLen > 0.5 then
+			placeWall(ctx, Vector3.new(wx, WALL_H / 2 + 1, -half + leftLen / 2), Vector3.new(2, WALL_H, leftLen))
+		end
+		if rightLen > 0.5 then
+			placeWall(ctx, Vector3.new(wx, WALL_H / 2 + 1, half - rightLen / 2), Vector3.new(2, WALL_H, rightLen))
+		end
+	end
+
+	ctx.x = startX + keys * KEY
+end
+
+-- Jefe que aparece detrás del inicio de la etapa
+function builders.Boss(ctx, seg)
+	BossService.create(ctx.folder, ctx.origin + Vector3.new(-30, 0, 0), seg)
+end
+
+function ObstacleService.build(ctx, seg)
+	local builder = builders[seg.type]
+	assert(builder, "Tipo de obstáculo desconocido: " .. tostring(seg.type))
+	builder(ctx, seg)
+end
+
+return ObstacleService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX5"><Properties><string name="Name">NotifyService</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > NotifyService
+-- Envía mensajes cortos al jugador (los muestra NotifyClient).
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local remote = Instance.new("RemoteEvent")
+remote.Name = "Notify"
+remote.Parent = ReplicatedStorage
+
+local NotifyService = {}
+
+function NotifyService.send(player, text)
+	remote:FireClient(player, text)
+end
+
+return NotifyService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX6"><Properties><string name="Name">SafeZoneService</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > SafeZoneService
+-- Zona segura al final de cada etapa: botón WIN (amarillo) y botón SIGUIENTE (azul).
+
+local Players = game:GetService("Players")
+
+local SafeZoneService = {}
+
+local COOLDOWN = 5
+
+local function makeButton(parent, position, color, label, callback)
+	local button = Instance.new("Part")
+	button.Name = label
+	button.Anchored = true
+	button.Size = Vector3.new(8, 1, 8)
+	button.Position = position
+	button.Color = color
+	button.Material = Enum.Material.Neon
+	button.Parent = parent
+
+	local sign = Instance.new("BillboardGui")
+	sign.Size = UDim2.fromOffset(160, 40)
+	sign.StudsOffset = Vector3.new(0, 4, 0)
+	sign.Parent = button
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.TextScaled = true
+	text.Font = Enum.Font.GothamBold
+	text.TextColor3 = Color3.new(1, 1, 1)
+	text.Text = label
+	text.Parent = sign
+
+	local last = {}
+	button.Touched:Connect(function(hit)
+		local player = Players:GetPlayerFromCharacter(hit.Parent)
+		if not player then
+			return
+		end
+		local now = os.clock()
+		if last[player.UserId] and now - last[player.UserId] < COOLDOWN then
+			return
+		end
+		last[player.UserId] = now
+		callback(player)
+	end)
+end
+
+function SafeZoneService.build(ctx, index, callbacks)
+	local center = ctx.origin + Vector3.new(ctx.x + 20, 0, 0)
+
+	local pad = Instance.new("Part")
+	pad.Name = "SafeZone"
+	pad.Anchored = true
+	pad.Size = Vector3.new(40, 2, 30)
+	pad.Position = center
+	pad.Color = Color3.fromRGB(120, 220, 140)
+	pad.Material = Enum.Material.SmoothPlastic
+	pad.Parent = ctx.folder
+
+	makeButton(ctx.folder, center + Vector3.new(0, 1.5, -8), Color3.fromRGB(255, 205, 0), "🏆 WIN", function(player)
+		callbacks.onWin(player, index)
+	end)
+	makeButton(ctx.folder, center + Vector3.new(0, 1.5, 8), Color3.fromRGB(0, 140, 255), "➡ SIGUIENTE", function(player)
+		callbacks.onNext(player, index)
+	end)
+
+	ctx.x += 40
+end
+
+return SafeZoneService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX7"><Properties><string name="Name">StageManager</string><ProtectedString name="Source"><![CDATA[-- ModuleScript | ServerScriptService > Modules > StageManager
+-- Construye el mundo desde StageConfig y controla el avance de los jugadores.
+
+local ServerScriptService = game:GetService("ServerScriptService")
+
+-- Busca el módulo por nombre en cualquier carpeta de ServerScriptService
+local function loadModule(name)
+	local module = ServerScriptService:FindFirstChild(name, true)
+	assert(module, "Falta el ModuleScript: " .. name)
+	return require(module)
+end
+
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local configModule = ReplicatedStorage:FindFirstChild("StageConfig", true)
+assert(configModule, "Falta el ModuleScript StageConfig en ReplicatedStorage")
+local StageConfig = require(configModule)
+local PlayerStats = loadModule("PlayerStats")
+local KeyBuilder = loadModule("KeyBuilder")
+local ObstacleService = loadModule("ObstacleService")
+local SafeZoneService = loadModule("SafeZoneService")
+local NotifyService = loadModule("NotifyService")
+
+local StageManager = {}
+
+local stages = StageConfig.World1
+local spawnPoints = {}
+
+local function teleportToStage(player, index)
+	local char = player.Character
+	local pos = spawnPoints[index]
+	if char and pos then
+		player:SetAttribute("Stage", index)
+		char:PivotTo(CFrame.new(pos + Vector3.new(0, 5, 0)))
+	end
+end
+
+local callbacks = {}
+
+function callbacks.onWin(player, index)
+	local reward = stages[index].reward
+	PlayerStats.add(player, "Wins", reward)
+	NotifyService.send(player, "+" .. reward .. " Wins")
+end
+
+function callbacks.onNext(player, index)
+	local nextDef = stages[index + 1]
+	if not nextDef then
+		NotifyService.send(player, "¡Completaste World 1!")
+		return
+	end
+	local speed = math.floor(PlayerStats.get(player, "Speed"))
+	if speed < nextDef.requiredSpeed then
+		NotifyService.send(player, ("Necesitas %d de velocidad (tienes %d)"):format(nextDef.requiredSpeed, speed))
+		return
+	end
+	teleportToStage(player, index + 1)
+end
+
+local function addSign(pad, index, def)
+	local sign = Instance.new("BillboardGui")
+	sign.Size = UDim2.fromOffset(260, 70)
+	sign.StudsOffset = Vector3.new(0, 8, 0)
+	sign.Parent = pad
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.TextScaled = true
+	text.Font = Enum.Font.GothamBold
+	text.TextColor3 = Color3.new(1, 1, 1)
+	text.Text = ("Etapa %d: %s\nVelocidad: %d"):format(index, def.name, def.requiredSpeed)
+	text.Parent = sign
+end
+
+local function buildStage(worldFolder, index, def)
+	local folder = Instance.new("Folder")
+	folder.Name = "Stage" .. index
+	folder.Parent = worldFolder
+
+	local origin = Vector3.new(0, 10, (index - 1) * StageConfig.StageSpacing)
+	local pad = KeyBuilder.create(folder, origin, Vector3.new(20, 2, 20), "▶")
+	addSign(pad, index, def)
+	spawnPoints[index] = origin + Vector3.new(0, 1, 0)
+
+	local ctx = { folder = folder, origin = origin, x = 10 }
+	for _, segment in def.segments do
+		ObstacleService.build(ctx, segment)
+	end
+	SafeZoneService.build(ctx, index, callbacks)
+
+	-- zona de caída: al tocarla, el jugador reaparece en el inicio de la etapa
+	local length = ctx.x
+	local kill = Instance.new("Part")
+	kill.Name = "KillZone"
+	kill.Anchored = true
+	kill.CanCollide = false
+	kill.Transparency = 1
+	kill.Size = Vector3.new(length + 100, 2, StageConfig.StageSpacing - 10)
+	kill.Position = origin + Vector3.new(length / 2, -30, 0)
+	kill.Parent = folder
+	kill.Touched:Connect(function(hit)
+		local humanoid = hit.Parent and hit.Parent:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.Health = 0
+		end
+	end)
+end
+
+function StageManager.init()
+	local world = Instance.new("Folder")
+	world.Name = "World1"
+	world.Parent = workspace
+	for index, def in stages do
+		buildStage(world, index, def)
+	end
+end
+
+function StageManager.onPlayer(player)
+	player:SetAttribute("Stage", 1)
+
+	local function spawnAtStage(char)
+		char:WaitForChild("HumanoidRootPart")
+		task.wait()
+		teleportToStage(player, player:GetAttribute("Stage") or 1)
+	end
+
+	player.CharacterAdded:Connect(spawnAtStage)
+	if player.Character then
+		task.spawn(spawnAtStage, player.Character)
+	end
+end
+
+return StageManager
+]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX17"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX15"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX14"><Properties><string name="Name">NotifyClient</string><ProtectedString name="Source"><![CDATA[-- LocalScript | StarterPlayer > StarterPlayerScripts > NotifyClient
+-- Muestra los avisos del servidor (recompensas, velocidad requerida, etc.).
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local remote = ReplicatedStorage:WaitForChild("Notify")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "Notice"
+gui.ResetOnSpawn = false
+gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+
+local label = Instance.new("TextLabel")
+label.AnchorPoint = Vector2.new(0.5, 0)
+label.Position = UDim2.fromScale(0.5, 0.12)
+label.Size = UDim2.fromOffset(420, 50)
+label.BackgroundColor3 = Color3.new(0, 0, 0)
+label.BackgroundTransparency = 0.4
+label.TextColor3 = Color3.new(1, 1, 1)
+label.Font = Enum.Font.GothamBold
+label.TextSize = 22
+label.Visible = false
+label.Parent = gui
+
+local token = 0
+remote.OnClientEvent:Connect(function(text)
+	token += 1
+	local mine = token
+	label.Text = text
+	label.Visible = true
+	task.delay(3, function()
+		if token == mine then
+			label.Visible = false
+		end
+	end)
+end)
+]]></ProtectedString></Properties></Item></Item><Item class="StarterCharacterScripts" referent="RBX16"><Properties><string name="Name">StarterCharacterScripts</string></Properties></Item></Item></roblox>
